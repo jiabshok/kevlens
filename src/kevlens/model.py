@@ -60,6 +60,7 @@ class Flow:
 class Model:
     trace: Trace
     procs: Dict[int, str] = field(default_factory=dict)
+    thread_names: Dict[ThreadKey, str] = field(default_factory=dict)  # PROCTHREAD_NAME
     threads: Dict[ThreadKey, ThreadInfo] = field(default_factory=dict)
     cpu_running: Dict[int, List[Segment]] = field(default_factory=lambda: defaultdict(list))
     irqs: Dict[int, List[Segment]] = field(default_factory=lambda: defaultdict(list))
@@ -77,7 +78,8 @@ class Model:
     def label(self, key: ThreadKey) -> str:
         pid, tid = key
         name = self.procs.get(pid, f"pid {pid}")
-        return f"{name} [{pid}/{tid}]"
+        tname = self.thread_names.get(key)
+        return f"{name} [{pid}/{tid}]" + (f" {tname}" if tname else "")
 
     def proc_name(self, pid: int) -> str:
         return self.procs.get(pid, f"pid {pid}")
@@ -124,6 +126,11 @@ def build(trace: Trace) -> Model:
     for ev in trace.events:
         ts, cpu = ev.ts_ns, ev.cpu
 
+        if ev.cls == "PROCESS" and ev.name.startswith("PROCTHREAD_NAME"):
+            pid, tid = ev.arg_int("pid"), ev.arg_int("tid")
+            if pid is not None and tid is not None and ev.args.get("name"):
+                m.thread_names[(pid, tid)] = ev.args["name"]
+            continue
         if ev.cls == "PROCESS" and ev.name.startswith("PROCCREATE"):
             pid = ev.arg_int("pid")
             if pid is not None and "name" in ev.args:

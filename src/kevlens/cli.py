@@ -49,6 +49,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = sub.add_parser("convert", help="write Chrome Trace JSON for ui.perfetto.dev")
     p.add_argument("input", help="traceprinter text output (.txt or .txt.gz), or - for stdin")
     p.add_argument("-o", "--output", required=True, help="output .json file")
+    p.add_argument("--from-ms", type=float, metavar="MS",
+                   help="only export from this time (ms, as in the report's 'At (ms)')")
+    p.add_argument("--to-ms", type=float, metavar="MS", help="only export up to this time (ms)")
     _add_cycle_opts(p)
 
     p = sub.add_parser("report", help="write a Markdown real-time latency report")
@@ -68,7 +71,12 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if a.cmd == "convert":
         with open(a.output, "w", encoding="utf-8") as fp:
-            write_chrome(model, fp, cycle_start_id=a.cycle_start, cycle_end_id=a.cycle_end)
+            window = None
+            if a.from_ms is not None or a.to_ms is not None:
+                window = (a.from_ms * 1e6 if a.from_ms is not None else float("-inf"),
+                          a.to_ms * 1e6 if a.to_ms is not None else float("inf"))
+            write_chrome(model, fp, cycle_start_id=a.cycle_start, cycle_end_id=a.cycle_end,
+                         window=window)
         print(f"wrote {a.output} — open it at https://ui.perfetto.dev", file=sys.stderr)
     elif a.cmd == "report":
         md = render_markdown(

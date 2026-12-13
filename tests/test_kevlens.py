@@ -137,6 +137,17 @@ class ModelTests(unittest.TestCase):
     def setUp(self):
         self.model = build(parse_lines(io.StringIO(DOC_STYLE)))
 
+    def test_thread_names(self):
+        s = Synth()
+        s.ev(0, "PROCESS :PROCCREATE_NAME\nppid:1\npid:5000\nname:./rtdemo")
+        s.ev(10, "PROCESS :PROCTHREAD_NAME\npid:5000\ntid:2\nname:control")
+        s.th(20, "RUNNING", 5000, 2, 40)
+        model = build(parse_lines(io.StringIO(s.text())))
+        self.assertEqual(model.label((5000, 2)), "rtdemo [5000/2] control")
+        names = [e["args"]["name"] for e in to_chrome_trace(model)["traceEvents"]
+                 if e["ph"] == "M" and e["name"] == "thread_name" and e["pid"] == 5000]
+        self.assertEqual(names, ["control (tid 2) prio 40"])
+
     def test_process_names(self):
         self.assertEqual(self.model.procs[777], "client")
         self.assertEqual(self.model.procs[888], "server")
@@ -216,6 +227,25 @@ class AnalysisTests(unittest.TestCase):
         model = build(parse_lines(io.StringIO(s.text())))
         self.assertEqual(find_inversions(model), [])
 
+    def test_inversion_culprits_only_on_the_releasers_cpu(self):
+        # 2 CPUs: the inversion happens on CPU 0; a prio-25 thread busy on
+        # CPU 1 the whole time could not have served the releaser.
+        s = Synth(cpus=2)
+        s.ev(0, "PROCESS :PROCCREATE_NAME\nppid:1\npid:5000\nname:./rtdemo")
+        s.th(500, "RUNNING", 7000, 1, 25, cpu=1)
+        s.th(1_000, "RUNNING", 5000, 2, 40)
+        s.th(2_000, "READY", 5000, 4, 10)
+        s.th(2_100, "SEM", 5000, 2, 40)
+        s.th(2_200, "RUNNING", 5000, 5, 20)            # hog on CPU 0
+        s.th(2_002_200, "READY", 5000, 5, 20)
+        s.th(2_002_300, "RUNNING", 5000, 4, 10)        # releaser runs on CPU 0
+        s.th(2_010_000, "READY", 5000, 2, 40)          # posts the semaphore
+        s.th(2_010_100, "RUNNING", 5000, 2, 40)
+        s.th(2_020_000, "READY", 7000, 1, 25, cpu=1)
+        model = build(parse_lines(io.StringIO(s.text())))
+        (inv,) = [i for i in find_inversions(model) if i.victim == (5000, 2)]
+        self.assertEqual(set(inv.culprits), {(5000, 5)})
+
     def test_inversion_names_the_releaser(self):
         worst = find_inversions(self.model, threshold_ns=50_000)[0]
         self.assertEqual(worst.releaser, (5000, 4))   # the low-priority logger
@@ -284,6 +314,21 @@ class ExportAndCliTests(unittest.TestCase):
         for e in doc["traceEvents"]:
             if e["ph"] == "X":
                 self.assertGreaterEqual(e["dur"], 0)
+
+    def test_time_window_clips_and_drops(self):
+        model = build(parse_lines(io.StringIO(rtdemo_trace(cycles=20, bad_cycle=10))))
+        full = to_chrome_trace(model)
+        lo, hi = 10_000_000, 12_000_000  # ns
+        part = to_chrome_trace(model, window=(lo, hi))
+        body = [e for e in part["traceEvents"] if e["ph"] != "M"]
+        self.assertTrue(body)
+        self.assertLess(len(part["traceEvents"]), len(full["traceEvents"]))
+        for e in body:
+            self.assertGreaterEqual(e["ts"], lo / 1000)
+            self.assertLessEqual(e["ts"] + e.get("dur", 0), hi / 1000 + 1e-6)
+        named = {(e["pid"], e["tid"]) for e in part["traceEvents"]
+                 if e["ph"] == "M" and e["name"] == "thread_name"}
+        self.assertIn((5000, 2), named)
 
     def test_cli_round_trip(self):
         with tempfile.TemporaryDirectory() as d:

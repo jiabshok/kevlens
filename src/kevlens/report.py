@@ -200,11 +200,17 @@ def find_inversions(model: Model, threshold_ns: float = 50_000) -> List[Inversio
                 if rkey == key or rprio is None or not (0 < rprio < vprio):
                     continue
                 culprits: Dict[ThreadKey, float] = {}
-                for rs in model.thread(rkey).states:
+                rstates = model.thread(rkey).states
+                for ri, rs in enumerate(rstates):
                     if rs.name != "READY" or rs.end <= s.start or rs.start >= s.end:
                         continue
                     t0, t1 = max(rs.start, s.start), min(rs.end, s.end)
-                    for k, t in _cpu_time_by_thread(model, list(model.cpu_running),
+                    # only the CPU the releaser went on to run on could have
+                    # served it (it may be pinned); fall back to all CPUs
+                    rn = rstates[ri + 1] if ri + 1 < len(rstates) else None
+                    cpus = ([rn.cpu] if rn is not None and rn.name == "RUNNING"
+                            and rn.cpu >= 0 else list(model.cpu_running))
+                    for k, t in _cpu_time_by_thread(model, cpus,
                                                     t0, t1, rprio, vprio).items():
                         if k not in (key, rkey):
                             culprits[k] = culprits.get(k, 0.0) + t
@@ -395,10 +401,12 @@ def render_markdown(model: Model, *, cycle_start_id: int = 100, cycle_end_id: in
     inversions = find_inversions(model, inversion_threshold_ns)
     verdict = []
     for c in cycles:
+        own = sum(1 for i in inversions if i.victim == c.thread)
         verdict.append(f"- **{model.label(c.thread)}**: {len(c.responses)} cycles, "
                        f"{len(c.misses)} deadline misses (deadline {us(c.deadline)} µs), "
                        f"{len(c.overruns)} late releases, worst response "
-                       f"{us(max(c.responses) if c.responses else math.nan)} µs")
+                       f"{us(max(c.responses) if c.responses else math.nan)} µs; "
+                       f"{own} priority-inversion windows on this thread")
     if inversions:
         worst = inversions[0]
         worst_m = max(worst.culprits.items(), key=lambda x: x[1])[0]

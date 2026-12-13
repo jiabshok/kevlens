@@ -14,7 +14,7 @@ Track layout
 from __future__ import annotations
 
 import json
-from typing import Dict, List, TextIO
+from typing import Dict, List, Optional, TextIO, Tuple
 
 from .model import Model
 
@@ -43,9 +43,31 @@ def _us(ns: float) -> float:
     return round(ns / 1000.0, 3)
 
 
-def to_chrome_trace(model: Model, cycle_start_id: int = 100, cycle_end_id: int = 101) -> Dict:
+def _span(a: float, b: float) -> Dict[str, float]:
+    """ts/dur in µs, rounding both ends so back-to-back slices never overlap."""
+    ts = _us(a)
+    return {"ts": ts, "dur": round(_us(b) - ts, 3)}
+
+
+def to_chrome_trace(model: Model, cycle_start_id: int = 100, cycle_end_id: int = 101,
+                    window: Optional[Tuple[float, float]] = None) -> Dict:
+    """Build a Chrome Trace JSON dict.
+
+    `window` = (start_ns, end_ns) keeps only what overlaps that time range
+    (slices are clipped), e.g. a few periods around one deadline miss, so the
+    file stays small and Perfetto opens zoomed in on it.
+    """
     ev: List[Dict] = []
     tr = model.trace
+    w0, w1 = window if window else (float("-inf"), float("inf"))
+
+    def clip(a: float, b: float) -> Optional[Tuple[float, float]]:
+        if b < w0 or a > w1:
+            return None
+        return max(a, w0), min(b, w1)
+
+    def inside(t: float) -> bool:
+        return w0 <= t <= w1
 
     # ---- metadata -----------------------------------------------------------
     ev.append({"ph": "M", "name": "process_name", "pid": CPU_PID, "args": {"name": "CPUs"}})
@@ -60,65 +82,101 @@ def to_chrome_trace(model: Model, cycle_start_id: int = 100, cycle_end_id: int =
                    "args": {"name": f"{model.proc_name(pid)} ({pid})"}})
     for key, th in sorted(model.threads.items()):
         prio = f" prio {th.priority}" if th.priority is not None else ""
+        tname = model.thread_names.get(key)
+        label = f"{tname} (tid {key[1]}){prio}" if tname else f"tid {key[1]}{prio}"
         ev.append({"ph": "M", "name": "thread_name", "pid": key[0], "tid": key[1],
-                   "args": {"name": f"tid {key[1]}{prio}"}})
+                   "args": {"name": label}})
 
     # ---- CPU tracks ---------------------------------------------------------
     for cpu, segs in model.cpu_running.items():
         for s in segs:
-            if s.dur <= 0:
+            c = clip(s.start, s.end)
+            if s.dur <= 0 or c is None or c[1] <= c[0]:
                 continue
             ev.append({"ph": "X", "pid": CPU_PID, "tid": cpu, "name": s.name, "cat": "sched",
-                       "ts": _us(s.start), "dur": _us(s.dur), "args": s.args})
+                       **_span(c[0], c[1]), "args": s.args})
     for cpu, segs in model.irqs.items():
         for s in segs:
+            c = clip(s.start, max(s.start, s.end))
+            if c is None:
+                continue
             ev.append({"ph": "X", "pid": CPU_PID, "tid": IRQ_TID_BASE + cpu, "name": s.name,
-                       "cat": "irq", "ts": _us(s.start), "dur": _us(max(s.dur, 0)),
+                       "cat": "irq", **_span(c[0], c[1]),
                        "args": s.args})
 
     # ---- thread tracks ------------------------------------------------------
     async_id = 0
     for key, th in model.threads.items():
         pid, tid = key
+        if window and not any(w0 < x < w1 for st in th.states for x in (st.start, st.end)):
+            continue  # nothing happened to this thread inside the window
         for s in th.states:
-            if s.dur <= 0:
+            c = clip(s.start, s.end)
+            if s.dur <= 0 or c is None or c[1] <= c[0]:
                 continue
             e = {"ph": "X", "pid": pid, "tid": tid, "name": s.name, "cat": "state",
-                 "ts": _us(s.start), "dur": _us(s.dur), "args": {"cpu": s.cpu}}
+                 **_span(c[0], c[1]), "args": {"cpu": s.cpu}}
             colour = _STATE_COLOURS.get(s.name)
             if colour:
                 e["cname"] = colour
             ev.append(e)
         for s in th.kcalls:
+            c = clip(s.start, s.end)
+            if c is None:
+                continue
             async_id += 1
             common = {"pid": pid, "tid": tid, "cat": "kercall", "name": s.name,
                       "id": async_id}
-            ev.append({**common, "ph": "b", "ts": _us(s.start), "args": s.args})
-            ev.append({**common, "ph": "e", "ts": _us(s.end)})
+            ev.append({**common, "ph": "b", "ts": _us(c[0]), "args": s.args})
+            ev.append({**common, "ph": "e", "ts": _us(c[1])})
         cycle_open = None
         for u in th.user_events:
             label = u.args.get("str") or f"user {u.name}"
-            ev.append({"ph": "i", "s": "t", "pid": pid, "tid": tid, "name": label,
-                       "cat": "user", "ts": _us(u.ts_ns), "args": dict(u.args)})
+            if inside(u.ts_ns):
+                ev.append({"ph": "i", "s": "t", "pid": pid, "tid": tid, "name": label,
+                           "cat": "user", "ts": _us(u.ts_ns), "args": dict(u.args)})
             if u.name == str(cycle_start_id):
                 cycle_open = u
             elif u.name == str(cycle_end_id) and cycle_open is not None:
+                c = clip(cycle_open.ts_ns, u.ts_ns)
+                if c is None:
+                    cycle_open = None
+                    continue
                 async_id += 1
                 n = cycle_open.args.get("d0", "")
                 common = {"pid": pid, "tid": tid, "cat": "cycle",
                           "name": f"cycle {int(n, 16) if n else ''}".strip(), "id": async_id}
-                ev.append({**common, "ph": "b", "ts": _us(cycle_open.ts_ns)})
-                ev.append({**common, "ph": "e", "ts": _us(u.ts_ns)})
+                ev.append({**common, "ph": "b", "ts": _us(c[0])})
+                ev.append({**common, "ph": "e", "ts": _us(c[1])})
                 cycle_open = None
 
     # ---- message flows ------------------------------------------------------
     for i, f in enumerate(model.flows, 1):
+        if not (inside(f.src_ts) and inside(f.dst_ts)):
+            continue
         name = f"msg {f.kind}"
         ev.append({"ph": "s", "id": i, "name": name, "cat": "ipc", "pid": f.src[0],
                    "tid": f.src[1], "ts": _us(f.src_ts)})
         ev.append({"ph": "f", "bp": "e", "id": i, "name": name, "cat": "ipc",
                    "pid": f.dst[0], "tid": f.dst[1], "ts": _us(f.dst_ts)})
 
+    if window:
+        # list the processes that used the most CPU in the window first
+        busy: Dict[int, float] = {}
+        for segs in model.cpu_running.values():
+            for sg in segs:
+                c = clip(sg.start, sg.end)
+                if c and sg.args.get("priority"):
+                    busy[sg.args["pid"]] = busy.get(sg.args["pid"], 0.0) + c[1] - c[0]
+        for rank, pid in enumerate(sorted(busy, key=lambda p: -busy[p])):
+            ev.append({"ph": "M", "name": "process_sort_index", "pid": pid,
+                       "args": {"sort_index": rank}})
+        # drop name metadata of processes / threads with nothing in the window
+        used = {(e["pid"], e.get("tid")) for e in ev if e["ph"] != "M"}
+        used_pids = {p for p, _ in used}
+        ev = [e for e in ev if e["ph"] != "M" or e["pid"] == CPU_PID
+              or (e["name"] == "thread_name" and (e["pid"], e["tid"]) in used)
+              or (e["name"] != "thread_name" and e["pid"] in used_pids)]
     return {
         "traceEvents": ev,
         "displayTimeUnit": "ns",
