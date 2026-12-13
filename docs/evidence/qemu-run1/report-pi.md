@@ -12,8 +12,8 @@
 
 ## Verdict
 
-- **rtdemo [1347608/5]**: 3000 cycles, 1 deadline misses (deadline 998.0 µs), 66 late releases, worst response 2,221.0 µs
-- **3 priority-inversion windows** found; worst: rtdemo [1347608/2] (prio 30) waited 282.4 µs in READY while io-sock [163853/20] (prio 21) ran 275.8 µs
+- **rtdemo [1347608/5]**: 3000 cycles, 1 deadline misses (deadline 998.0 µs), 66 late releases, worst response 2,221.0 µs; 0 priority-inversion windows on this thread
+- **3 priority-inversion windows** found; worst: rtdemo [1347608/2] (prio 30) waited 282.4 µs in READY while io-sock [163853/20] pf (prio 21) ran 275.8 µs
 
 ## Periodic tasks
 
@@ -60,29 +60,29 @@ Windows ≥ 50.0 µs where a thread was READY while lower-priority threads used 
 
 | Waiting thread | Prio | State | At (ms) | Wait µs | Released by | Lower-priority threads that ran instead |
 |---|---|---|---|---|---|---|
-| rtdemo [1347608/2] | 30 | READY | 3.023 | 282.4 | – | io-sock [163853/20] prio 21: 275.8 µs |
-| io-usb-otg [282642/5] | 21 | READY | 13.940 | 155.4 | – | tracelogger [1318935/4] prio 10: 147.9 µs |
-| io-sock [163853/20] | 21 | READY | 764.642 | 76.6 | – | tracelogger [1318935/3] prio 10: 72.7 µs |
+| rtdemo [1347608/2] | 30 | READY | 3.023 | 282.4 | – | io-sock [163853/20] pf prio 21: 275.8 µs |
+| io-usb-otg [282642/5] usbdi_resmgr | 21 | READY | 13.940 | 155.4 | – | tracelogger [1318935/4] prio 10: 147.9 µs |
+| io-sock [163853/20] pf | 21 | READY | 764.642 | 76.6 | – | tracelogger [1318935/3] prio 10: 72.7 µs |
 
 ## Scheduling latency (READY → RUNNING)
 
 | Thread | Prio | n | p50 µs | p99 µs | max µs |
 |---|---|---|---|---|---|
-| procnto-smp-instr [1/3] | 255 | 106 | 14.6 | 32.1 | 37.6 |
-| procnto-smp-instr [1/4] | 255 | 425 | 11.4 | 27.6 | 36.7 |
-| procnto-smp-instr [1/5] | 254 | 3008 | 12.2 | 29.7 | 43.5 |
-| procnto-smp-instr [1/6] | 254 | 207 | 19.7 | 37.5 | 41.1 |
+| procnto-smp-instr [1/3] ipi_cpu_0 | 255 | 106 | 14.6 | 32.1 | 37.6 |
+| procnto-smp-instr [1/4] ipi_cpu_1 | 255 | 425 | 11.4 | 27.6 | 36.7 |
+| procnto-smp-instr [1/5] clock_cpu_0 | 254 | 3008 | 12.2 | 29.7 | 43.5 |
+| procnto-smp-instr [1/6] clock_cpu_1 | 254 | 207 | 19.7 | 37.5 | 41.1 |
 | devb-eide [65544/3] | 254 | 6 | 22.3 | 29.9 | 30.0 |
 | rtdemo [1347608/2] | 40 | 4 | 152.6 | 1,985.7 | 2,038.4 |
 | rtdemo [1347608/5] | 40 | 6007 | 16.2 | 33.5 | 103.2 |
-| procnto-smp-instr [1/15] | 40 | 6 | 9.8 | 42.8 | 43.5 |
-| io-sock [163853/20] | 21 | 45 | 54.8 | 373.7 | 554.2 |
-| io-sock [163853/33] | 21 | 122 | 27.8 | 273.8 | 338.9 |
-| io-sock [163853/15] | 21 | 41 | 212.4 | 293.4 | 297.6 |
-| devb-eide [65544/2] | 21 | 13 | 39.7 | 290.8 | 291.1 |
-| io-usb-otg [282642/5] | 21 | 70 | 34.5 | 166.2 | 182.3 |
-| io-usb-otg [282642/8] | 21 | 28 | 45.4 | 130.7 | 133.1 |
-| io-sock [163853/16] | 21 | 35 | 46.4 | 87.8 | 94.8 |
+| procnto-smp-instr [1/15] proc_pool_thread | 40 | 6 | 9.8 | 42.8 | 43.5 |
+| io-sock [163853/20] pf | 21 | 45 | 54.8 | 373.7 | 554.2 |
+| io-sock [163853/33] iousb_poll_tq | 21 | 122 | 27.8 | 273.8 | 338.9 |
+| io-sock [163853/15] clock | 21 | 41 | 212.4 | 293.4 | 297.6 |
+| devb-eide [65544/2] eide_driver_thread | 21 | 13 | 39.7 | 290.8 | 291.1 |
+| io-usb-otg [282642/5] usbdi_resmgr | 21 | 70 | 34.5 | 166.2 | 182.3 |
+| io-usb-otg [282642/8] io-sock | 21 | 28 | 45.4 | 130.7 | 133.1 |
+| io-sock [163853/16] clock | 21 | 35 | 46.4 | 87.8 | 94.8 |
 
 ## Message passing round trips (MsgSend → reply)
 

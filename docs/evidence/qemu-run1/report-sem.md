@@ -12,7 +12,7 @@
 
 ## Verdict
 
-- **rtdemo [1044504/5]**: 3000 cycles, 4 deadline misses (deadline 997.1 µs), 126 late releases, worst response 3,442.6 µs
+- **rtdemo [1044504/5]**: 3000 cycles, 4 deadline misses (deadline 997.1 µs), 126 late releases, worst response 3,442.6 µs; 5 priority-inversion windows on this thread
 - **22 priority-inversion windows** found; worst: rtdemo [1044504/5] (prio 40) waited 3,051.3 µs in SEM; it was released by rtdemo [1044504/4] (prio 10), which could not run while rtdemo [1044504/3] (prio 20) ran 2,844.8 µs
 
 ## Periodic tasks
@@ -67,37 +67,37 @@ Windows ≥ 50.0 µs where a thread was READY while lower-priority threads used 
 | rtdemo [1044504/5] | 40 | SEM | 2,660.658 | 3,084.1 | rtdemo [1044504/4] prio 10 | rtdemo [1044504/3] prio 20: 2,811.9 µs |
 | rtdemo [1044504/5] | 40 | SEM | 1,215.725 | 3,096.5 | rtdemo [1044504/4] prio 10 | rtdemo [1044504/3] prio 20: 2,783.8 µs |
 | rtdemo [1044504/5] | 40 | SEM | 2,507.712 | 3,086.0 | rtdemo [1044504/4] prio 10 | rtdemo [1044504/3] prio 20: 2,773.0 µs |
-| io-sock [163853/34] | 21 | READY | 1,213.358 | 325.5 | – | devb-eide [65544/15] prio 10: 317.7 µs |
-| io-sock [163853/28] | 21 | READY | 780.391 | 320.6 | – | devb-eide [65544/14] prio 10: 313.0 µs |
-| procnto-smp-instr [1/6] | 254 | READY | 4.938 | 327.6 | – | tracelogger [1015831/3] prio 10: 268.7 µs |
-| io-usb-otg [282642/8] | 21 | READY | 2,877.450 | 230.3 | – | devb-eide [65544/14] prio 10: 207.0 µs; sshd-session [1077273/1] prio 10: 15.0 µs |
-| io-sock [163853/20] | 21 | READY | 1,231.395 | 200.1 | – | random [131081/3] prio 10: 123.3 µs; sshd-session [1060890/1] prio 10: 55.3 µs |
-| io-sock [163853/36] | 21 | READY | 1,284.463 | 151.7 | – | devb-eide [65544/16] prio 10: 148.7 µs |
-| devb-eide [65544/2] | 21 | READY | 2,421.529 | 118.8 | – | devb-eide [65544/14] prio 10: 115.6 µs |
-| procnto-smp-instr [1/5] | 254 | READY | 239.566 | 207.4 | – | devb-eide [65544/2] prio 21: 112.4 µs |
-| io-sock [163853/28] | 21 | READY | 900.375 | 109.9 | – | tracelogger [1015831/4] prio 10: 104.5 µs |
-| io-sock [163853/24] | 21 | READY | 1,380.334 | 145.3 | – | sshd-session [1060890/1] prio 10: 88.3 µs |
-| io-usb-otg [282642/8] | 21 | READY | 2,878.023 | 90.9 | – | procnto-smp-instr [1/15] prio 40: 72.6 µs; sshd-session [1077273/1] prio 10: 11.6 µs |
+| io-sock [163853/34] resmgr | 21 | READY | 1,213.358 | 325.5 | – | devb-eide [65544/15] fsys_resmgr prio 10: 317.7 µs |
+| io-sock [163853/28] resmgr | 21 | READY | 780.391 | 320.6 | – | devb-eide [65544/14] fsys_resmgr prio 10: 313.0 µs |
+| procnto-smp-instr [1/6] clock_cpu_1 | 254 | READY | 4.938 | 327.6 | – | tracelogger [1015831/3] prio 10: 268.7 µs |
+| io-usb-otg [282642/8] io-sock | 21 | READY | 2,877.450 | 230.3 | – | devb-eide [65544/14] fsys_resmgr prio 10: 207.0 µs; sshd-session [1077273/1] prio 10: 15.0 µs |
+| io-sock [163853/20] pf | 21 | READY | 1,231.395 | 200.1 | – | random [131081/3] Resmgr prio 10: 123.3 µs; sshd-session [1060890/1] prio 10: 55.3 µs |
+| io-sock [163853/36] virtio_pci0 | 21 | READY | 1,284.463 | 151.7 | – | devb-eide [65544/16] fsys_resmgr prio 10: 148.7 µs |
+| devb-eide [65544/2] eide_driver_thread | 21 | READY | 2,421.529 | 118.8 | – | devb-eide [65544/14] fsys_resmgr prio 10: 115.6 µs |
+| procnto-smp-instr [1/5] clock_cpu_0 | 254 | READY | 239.566 | 207.4 | – | devb-eide [65544/2] eide_driver_thread prio 21: 112.4 µs |
+| io-sock [163853/28] resmgr | 21 | READY | 900.375 | 109.9 | – | tracelogger [1015831/4] prio 10: 104.5 µs |
+| io-sock [163853/24] proc | 21 | READY | 1,380.334 | 145.3 | – | sshd-session [1060890/1] prio 10: 88.3 µs |
+| io-usb-otg [282642/8] io-sock | 21 | READY | 2,878.023 | 90.9 | – | procnto-smp-instr [1/15] proc_pool_thread prio 40: 72.6 µs; sshd-session [1077273/1] prio 10: 11.6 µs |
 
 ## Scheduling latency (READY → RUNNING)
 
 | Thread | Prio | n | p50 µs | p99 µs | max µs |
 |---|---|---|---|---|---|
-| procnto-smp-instr [1/4] | 255 | 483 | 13.7 | 30.8 | 582.8 |
-| procnto-smp-instr [1/3] | 255 | 1213 | 13.5 | 34.0 | 58.8 |
-| procnto-smp-instr [1/6] | 254 | 1022 | 22.7 | 50.9 | 327.6 |
-| procnto-smp-instr [1/5] | 254 | 3049 | 16.6 | 48.7 | 308.2 |
+| procnto-smp-instr [1/4] ipi_cpu_1 | 255 | 483 | 13.7 | 30.8 | 582.8 |
+| procnto-smp-instr [1/3] ipi_cpu_0 | 255 | 1213 | 13.5 | 34.0 | 58.8 |
+| procnto-smp-instr [1/6] clock_cpu_1 | 254 | 1022 | 22.7 | 50.9 | 327.6 |
+| procnto-smp-instr [1/5] clock_cpu_0 | 254 | 3049 | 16.6 | 48.7 | 308.2 |
 | devb-eide [65544/3] | 254 | 13 | 26.9 | 54.8 | 57.6 |
 | rtdemo [1044504/2] | 40 | 21 | 42.9 | 2,758.9 | 3,430.2 |
-| procnto-smp-instr [1/15] | 40 | 289 | 50.6 | 777.1 | 2,602.1 |
+| procnto-smp-instr [1/15] proc_pool_thread | 40 | 289 | 50.6 | 777.1 | 2,602.1 |
 | rtdemo [1044504/5] | 40 | 6024 | 20.6 | 50.5 | 167.4 |
-| io-sock [163853/16] | 21 | 37 | 23.6 | 527.5 | 671.3 |
-| io-sock [163853/33] | 21 | 130 | 26.3 | 408.2 | 620.5 |
-| io-sock [163853/15] | 21 | 63 | 270.8 | 473.1 | 494.7 |
-| devb-eide [65544/2] | 21 | 37 | 33.8 | 431.6 | 443.1 |
-| io-sock [163853/28] | 21 | 93 | 56.1 | 350.9 | 406.5 |
-| io-sock [163853/26] | 21 | 64 | 43.9 | 341.2 | 376.4 |
-| io-sock [163853/36] | 21 | 55 | 37.7 | 344.9 | 352.0 |
+| io-sock [163853/16] clock | 21 | 37 | 23.6 | 527.5 | 671.3 |
+| io-sock [163853/33] iousb_poll_tq | 21 | 130 | 26.3 | 408.2 | 620.5 |
+| io-sock [163853/15] clock | 21 | 63 | 270.8 | 473.1 | 494.7 |
+| devb-eide [65544/2] eide_driver_thread | 21 | 37 | 33.8 | 431.6 | 443.1 |
+| io-sock [163853/28] resmgr | 21 | 93 | 56.1 | 350.9 | 406.5 |
+| io-sock [163853/26] resmgr | 21 | 64 | 43.9 | 341.2 | 376.4 |
+| io-sock [163853/36] virtio_pci0 | 21 | 55 | 37.7 | 344.9 | 352.0 |
 
 ## Message passing round trips (MsgSend → reply)
 

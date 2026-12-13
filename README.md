@@ -25,28 +25,42 @@ host$   kevlens convert app.txt -o app.perfetto.json   # open in https://ui.perf
 
 Captured with `scripts/capture.sh` on QNX OS 8.0.0 (SDP 8.0 + patchset 8.0.6,
 `procnto-smp-instr`, 2 vCPUs) in QEMU, then analysed with kevlens. 1 ms period,
-3 s per run (3000 cycles). Full reports and the raw `traceprinter` text are in
-[`docs/evidence/qemu-run1/`](docs/evidence/qemu-run1/).
+3 s per run (3000 cycles, a lock conflict staged every 50 cycles → 59 conflicts).
+Reports, raw `traceprinter` text and screenshots are in
+[`docs/evidence/qemu-run2/`](docs/evidence/qemu-run2/).
 
 | rtdemo lock | rtdemo self-measured | kevlens: misses / worst response | kevlens: why |
 |---|---|---|---|
-| `sem` (semaphore, no inheritance) | 4 misses, worst 3453 µs | 4 / 3442.6 µs | **all 4 are priority inversions**: `control` (prio 40) waited ~3.1 ms in SEM; the releaser `logger` (prio 10) was kept off the CPU by `hog` (prio 20), which ran ~2.8 ms |
-| `pi` (mutex, `PTHREAD_PRIO_INHERIT`) | 1 miss, worst 2225 µs | 1 / 2221.0 µs | **no inversion**: `logger` was boosted 10 → 40 and `hog` never got in; the one miss is the holder's own 1.7 ms critical section (300 µs by design, slowed down by emulation) |
+| `sem` (semaphore, no inheritance) | 59 misses, worst 3780 µs | 59 / 3775.0 µs | **all 59 are priority inversions**: `control` (prio 40) waited ~3.2–3.5 ms in SEM; the releaser `logger` (prio 10) was kept off the CPU by `hog` (prio 20) for ~2.7–2.9 ms |
+| `pi` (mutex, `PTHREAD_PRIO_INHERIT`) | 0 misses, worst 730 µs | 0 / 724.9 µs | `logger` is boosted 10 → 40 while it holds the lock, `hog` waits, every deadline is met |
 
-The per-miss table from the `sem` report:
+**Semaphore** — `control` blocked in `SEM` for ~3 ms while the medium-priority `hog`
+owns CPU 0 and the lock holder `logger` sits `READY`:
+
+![sem: priority inversion in Perfetto](docs/evidence/qemu-run2/perfetto-sem-cycle50.png)
+
+**Priority-inheritance mutex** — same staged conflict; `logger` runs boosted, releases
+the lock, and `hog` only gets the CPU once `control` is done:
+
+![pi: no inversion in Perfetto](docs/evidence/qemu-run2/perfetto-pi-cycle50.png)
+
+kevlens explains every miss on its own line (from the `sem` report):
 
 | Cycle | Response µs | Waiting µs | Cause |
 |---|---|---|---|
-| 1200 | 3,442.6 | SEM 3,096.5, READY 70.0, REPLY 52.2 | priority inversion: waited 3,096.5 µs in SEM, released by rtdemo [1044504/4] (prio 10); lower-priority rtdemo [1044504/3] (prio 20) ran 2,783.8 µs instead |
+| 50 | 3,775.0 | SEM 3,167.3, REPLY 43.0, READY 36.8 | priority inversion: waited 3,167.3 µs in SEM, released by rtdemo [12886039/4] logger (prio 10); lower-priority rtdemo [12886039/3] hog (prio 20) ran 2,909.2 µs instead |
 
 kevlens' counts match rtdemo's independent `ClockCycles()` measurements, and the
-generated Perfetto JSON loads in Perfetto's `trace_processor` with zero import errors
-(173,056 slices and 11,637 message flows for the `sem` run).
+generated Perfetto JSON loads in Perfetto's `trace_processor` with zero import errors.
+An earlier capture (`docs/evidence/qemu-run1/`, older rtdemo) is kept as well; see
+[`docs/evidence/README.md`](docs/evidence/README.md) for what changed between runs and
+why.
 
 > These runs used QEMU with **TCG software emulation** (no KVM was available), so
-> absolute times include emulator overhead and release jitter is noisy. The point is the
-> *relative* contrast — semaphore vs. priority-inheritance mutex — and that kevlens
-> explains each miss correctly. Real hardware will show much smaller numbers.
+> absolute times include emulator overhead and release jitter is noisy; kevlens also
+> flags a few short (< 0.5 ms) READY windows elsewhere that are most likely cross-CPU
+> wake-up latency of the emulator. The point is the *relative* contrast — semaphore
+> vs. priority-inheritance mutex — and that kevlens explains each miss correctly.
 
 ## Why
 
@@ -61,6 +75,7 @@ shareable timeline in the browser.
 
 | From trace events | kevlens builds |
 |---|---|
+| `PROCESS:PROCCREATE_NAME` / `PROCTHREAD_NAME` | process and thread names |
 | `THREAD:TH*` (wide mode adds priority) | per-thread state timeline, per-CPU "who ran" track, READY→RUNNING latency |
 | `KER_CALL` / `KER_EXIT` | kernel-call durations (attributed to the thread running on that CPU) |
 | `COMM:SND_MESSAGE` / `REC_MESSAGE` / `REPLY_MESSAGE` | client→server→client flow arrows, MsgSend round-trip times |
@@ -80,7 +95,11 @@ A small QNX program that shows the classic priority-inversion bug and its fix:
   **MsgSend** to a `sensor` server thread (FIFO 30), and marks each cycle with
   `TraceEvent(_NTO_TRACE_INSERTSUSEREVENT, 100/101, ...)`.
 * every 50 cycles a low-priority `logger` (FIFO 10) holds a lock that `control`
-  needs, while a medium-priority `hog` (FIFO 20) wants the CPU.
+  needs, while a medium-priority `hog` (FIFO 20) wants the CPU. The logger takes the
+  lock in the cycle before and keeps it until 300 µs into the staged cycle (a
+  handshake with `control`), so the conflict happens every time.
+* threads are named with `pthread_setname_np`, so the trace (and Perfetto) shows
+  `control`, `sensor`, `hog`, `logger`.
 * `-l sem`: the lock is a semaphore (no priority inheritance) → the hog starves the
   logger and `control` misses its deadline.
 * `-l pi`: the lock is a QNX mutex with `PTHREAD_PRIO_INHERIT` → the logger is boosted,
@@ -134,7 +153,7 @@ Notes from running this inside a container without `/dev/kvm` or tap networking
 To re-run the analysis on our captured traces without any QNX setup:
 
 ```sh
-scripts/analyze.sh docs/evidence/qemu-run1/rtdemo-sem.txt.gz docs/evidence/qemu-run1/rtdemo-pi.txt.gz
+scripts/analyze.sh docs/evidence/qemu-run2/rtdemo-sem.txt.gz docs/evidence/qemu-run2/rtdemo-pi.txt.gz
 ```
 
 ## How it uses QNX
@@ -167,10 +186,13 @@ PYTHONPATH=src python3 -m kevlens --help
 kevlens summary <trace.txt>
 kevlens report  <trace.txt|trace.txt.gz> [-o report.md] [--period-us N] [--deadline-us N]
                 [--cycle-start ID] [--cycle-end ID] [--inversion-threshold-us N]
-kevlens convert <trace.txt> -o trace.json [--cycle-start ID] [--cycle-end ID]
+kevlens convert <trace.txt> -o trace.json [--from-ms MS] [--to-ms MS]
+                [--cycle-start ID] [--cycle-end ID]
 ```
 
-Use `-` as the input to read from stdin.
+Use `-` as the input to read from stdin. `--from-ms/--to-ms` export only a time window
+(e.g. a few periods around one miss, using the "At (ms)" column of the report), which
+keeps the JSON small and opens Perfetto zoomed in on it.
 
 ## Instrumenting your own application
 
