@@ -36,14 +36,17 @@ threads). Semaphore: 4 misses, worst 3453 µs (kevlens: 4 misses, all priority
 inversions). PI mutex: 1 miss, worst 2225 µs (kevlens: no inversion; the holder,
 boosted 10 → 40, ran 1.7 ms inside the lock).
 
-Only 4 of 59 staged conflicts turned into a miss because that rtdemo let the logger
-sleep until 50 µs before the release and then take the lock. QNX timer expiries are
-quantised to the clock tick, so the logger usually woke on the same tick as the
-control release and lost the race for the lock. A capture with named threads but the
-old staging (not kept) showed 0 misses in both modes for the same reason. rtdemo now
-uses a handshake: the logger takes the lock in the previous cycle and holds it until
-300 µs after `control` publishes the start of the staged cycle, so the conflict
-happens every time (run2).
+Only 4 of 59 staged conflicts turned into a miss because that rtdemo scheduled the
+logger's lock from absolute `CLOCK_MONOTONIC` time ("50 µs before the release"), while
+the periodic timer's expiries are aligned to the clock tick and sit at a different
+phase. The run1 trace shows it: in non-missing staged cycles (e.g. 100, 150) the logger
+took the lock ~0.76 ms before the release and was already back in `SEM` (lock
+released) ~0.45 ms before `control` started; only in cycles like 750 was it still
+holding the lock when `control` arrived. A capture with named threads but the old
+staging (not kept) showed 0 misses in both modes for the same reason. rtdemo now uses
+a handshake: the logger takes the lock in the previous cycle and holds it until 300 µs
+after `control` publishes the start of the staged cycle, so the conflict happens every
+time (run2).
 
 ## Timing caveat
 
