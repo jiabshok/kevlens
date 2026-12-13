@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.venv/
+examples/rtdemo/rtdemo
+# raw binary traces are large; keep the traceprinter text + logs as evidence
+*.kev
+.env
+
+# internal planning notes (not part of the submission)
+CLAUDE.md
+AGENTS.md
+.DS_Store
