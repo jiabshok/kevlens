@@ -12,7 +12,7 @@
 
 ## Verdict
 
-- **rtdemo [1044504/5]**: 3000 cycles, 4 deadline misses (deadline 1,000.0 µs), 116 late releases, worst response 3,442.6 µs
+- **rtdemo [1044504/5]**: 3000 cycles, 4 deadline misses (deadline 997.1 µs), 126 late releases, worst response 3,442.6 µs
 - **22 priority-inversion windows** found; worst: rtdemo [1044504/5] (prio 40) waited 3,051.3 µs in SEM; it was released by rtdemo [1044504/4] (prio 10), which could not run while rtdemo [1044504/3] (prio 20) ran 2,844.8 µs
 
 ## Periodic tasks
@@ -24,10 +24,10 @@ Cycles are delimited by user events 100 (start) and 101 (end), inserted with `Tr
 | Metric | n | min µs | p50 µs | p99 µs | max µs |
 |---|---|---|---|---|---|
 | Release interval | 2999 | 144.5 | 997.1 | 1,898.3 | 5,886.4 |
-| Release jitter (abs(interval − period)) | 2999 | 0.0 | 21.0 | 898.3 | 4,886.4 |
+| Release jitter (abs(interval − period)) | 2999 | 0.0 | 20.4 | 901.1 | 4,889.3 |
 | Response time (start → end) | 3000 | 130.4 | 166.1 | 285.4 | 3,442.6 |
 
-Period 1,000.0 µs, deadline 1,000.0 µs → **4 misses**, 116 late releases.
+Period 997.1 µs, deadline 997.1 µs → **4 misses**, 126 late releases.
 
 Response-time histogram:
 
@@ -46,14 +46,16 @@ Response-time histogram:
    3,166.6 –    3,442.6 µs |                                          4
 ```
 
-Worst misses:
+#### Why each deadline was missed
 
-| Cycle | At (ms) | Response µs |
-|---|---|---|
-| 1200 | 1,215.536 | 3,442.6 |
-| 2450 | 2,507.537 | 3,417.5 |
-| 2600 | 2,660.508 | 3,390.0 |
-| 750 | 765.496 | 3,312.9 |
+Causes: inversion 4.
+
+| Cycle | At (ms) | Response µs | Running µs | Waiting µs | Cause |
+|---|---|---|---|---|---|
+| 1200 | 1,215.536 | 3,442.6 | 223.9 | SEM 3,096.5, READY 70.0, REPLY 52.2 | priority inversion: waited 3,096.5 µs in SEM, released by rtdemo [1044504/4] (prio 10); lower-priority rtdemo [1044504/3] (prio 20) ran 2,783.8 µs instead |
+| 2450 | 2,507.537 | 3,417.5 | 223.9 | SEM 3,086.0, READY 56.9, REPLY 50.7 | priority inversion: waited 3,086.0 µs in SEM, released by rtdemo [1044504/4] (prio 10); lower-priority rtdemo [1044504/3] (prio 20) ran 2,773.0 µs instead |
+| 2600 | 2,660.508 | 3,390.0 | 214.3 | SEM 3,084.1, READY 45.8, REPLY 45.8 | priority inversion: waited 3,084.1 µs in SEM, released by rtdemo [1044504/4] (prio 10); lower-priority rtdemo [1044504/3] (prio 20) ran 2,811.9 µs instead |
+| 750 | 765.496 | 3,312.9 | 189.3 | SEM 3,051.3, REPLY 38.2, READY 34.1 | priority inversion: waited 3,051.3 µs in SEM, released by rtdemo [1044504/4] (prio 10); lower-priority rtdemo [1044504/3] (prio 20) ran 2,844.8 µs instead |
 
 ## Priority inversion
 

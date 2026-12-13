@@ -12,7 +12,7 @@
 
 ## Verdict
 
-- **rtdemo [1347608/5]**: 3000 cycles, 1 deadline misses (deadline 1,000.0 µs), 61 late releases, worst response 2,221.0 µs
+- **rtdemo [1347608/5]**: 3000 cycles, 1 deadline misses (deadline 998.0 µs), 66 late releases, worst response 2,221.0 µs
 - **3 priority-inversion windows** found; worst: rtdemo [1347608/2] (prio 30) waited 282.4 µs in READY while io-sock [163853/20] (prio 21) ran 275.8 µs
 
 ## Periodic tasks
@@ -24,10 +24,10 @@ Cycles are delimited by user events 100 (start) and 101 (end), inserted with `Tr
 | Metric | n | min µs | p50 µs | p99 µs | max µs |
 |---|---|---|---|---|---|
 | Release interval | 2999 | 737.1 | 998.0 | 1,117.2 | 3,059.5 |
-| Release jitter (abs(interval − period)) | 2999 | 0.0 | 8.7 | 121.0 | 2,059.5 |
+| Release jitter (abs(interval − period)) | 2999 | 0.0 | 8.9 | 123.1 | 2,061.5 |
 | Response time (start → end) | 3000 | 142.0 | 150.4 | 209.6 | 2,221.0 |
 
-Period 1,000.0 µs, deadline 1,000.0 µs → **1 misses**, 61 late releases.
+Period 998.0 µs, deadline 998.0 µs → **1 misses**, 66 late releases.
 
 Response-time histogram:
 
@@ -46,11 +46,13 @@ Response-time histogram:
    2,047.7 –    2,221.0 µs |                                          1
 ```
 
-Worst misses:
+#### Why each deadline was missed
 
-| Cycle | At (ms) | Response µs |
-|---|---|---|
-| 50 | 58.423 | 2,221.0 |
+Causes: blocked 1.
+
+| Cycle | At (ms) | Response µs | Running µs | Waiting µs | Cause |
+|---|---|---|---|---|---|
+| 50 | 58.423 | 2,221.0 | 329.4 | MUTEX 1,811.0, READY 47.6, REPLY 33.0 | blocked 1,811.0 µs in MUTEX until rtdemo [1347608/4] released it; that thread ran 1,741.8 µs at prio 40, boosted from 10 to 40 by priority inheritance (no lower-priority thread got in) |
 
 ## Priority inversion
 

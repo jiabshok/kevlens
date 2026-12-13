@@ -12,7 +12,8 @@ from kevlens.cli import main  # noqa: E402
 from kevlens.model import build  # noqa: E402
 from kevlens.parser import parse_lines  # noqa: E402
 from kevlens.perfetto import to_chrome_trace  # noqa: E402
-from kevlens.report import analyse_cycles, find_inversions, render_markdown  # noqa: E402
+from kevlens.report import (analyse_cycles, explain_misses, find_inversions,  # noqa: E402
+                            render_markdown)
 from synth import PERIOD, Synth, rtdemo_trace  # noqa: E402
 
 # A short excerpt in the exact layout of the QNX 8.0 SAT guide example
@@ -220,11 +221,58 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(worst.releaser, (5000, 4))   # the low-priority logger
         self.assertEqual(worst.releaser_prio, 10)
 
+    def test_miss_is_explained_as_inversion(self):
+        (c,) = analyse_cycles(self.model, 100, 101, PERIOD, None)
+        (m,) = explain_misses(self.model, c, find_inversions(self.model))
+        self.assertEqual((m.cycle, m.kind), (10, "inversion"))
+        self.assertIn("released by rtdemo [5000/4] (prio 10)", m.text)
+        self.assertIn("rtdemo [5000/5] (prio 20)", m.text)
+        self.assertGreater(m.states["MUTEX"], 2_900_000)
+
+    @staticmethod
+    def _two_cycles(bad):
+        """Control (prio 40) runs cycle 0 normally; `bad(s, t)` fills cycle 1."""
+        s = Synth()
+        s.ev(0, "PROCESS :PROCCREATE_NAME\nppid:1\npid:5000\nname:./rtdemo")
+        for c, t in enumerate((100_000, 100_000 + PERIOD)):
+            s.th(t, "RUNNING", 5000, 2, 40)
+            s.ev(t + 100, f"USREVENT:EVENT:100, d0:0x{c:08x} d1:0x00000000")
+            done = bad(s, t) if c == 1 else t + 50_000
+            s.ev(done, f"USREVENT:EVENT:101, d0:0x{c:08x} d1:0x00000000")
+            s.th(done + 100, "RECEIVE", 5000, 2, 40)
+            s.th(done + 200, "RUNNING", 1, 1, 0)
+        model = build(parse_lines(io.StringIO(s.text())))
+        (c,) = analyse_cycles(model, 100, 101, PERIOD, None)
+        return model, c
+
+    def test_pi_miss_names_the_boosted_holder(self):
+        def bad(s, t):
+            s.th(t + 1_000, "READY", 5000, 5, 20)      # hog wants the CPU
+            s.th(t + 1_100, "MUTEX", 5000, 2, 40)
+            s.th(t + 1_200, "RUNNING", 5000, 4, 40)    # holder boosted 10 -> 40
+            s.th(t + 1_801_200, "READY", 5000, 2, 40)  # unlock
+            s.th(t + 1_801_300, "READY", 5000, 4, 10)
+            s.th(t + 1_801_400, "RUNNING", 5000, 2, 40)
+            return t + 1_850_000
+        model, c = self._two_cycles(bad)
+        self.assertEqual(find_inversions(model), [])
+        (m,) = explain_misses(model, c, [])
+        self.assertEqual((m.cycle, m.kind), (1, "blocked"))
+        self.assertIn("until rtdemo [5000/4] released it", m.text)
+        self.assertIn("boosted from 10 to 40", m.text)
+
+    def test_long_own_execution_is_an_overrun(self):
+        model, c = self._two_cycles(lambda s, t: t + 1_500_000)
+        (m,) = explain_misses(model, c, [])
+        self.assertEqual(m.kind, "overrun")
+
     def test_report_renders(self):
         md = render_markdown(self.model, period_ns=PERIOD)
         self.assertIn("priority-inversion windows", md)
         self.assertIn("1 deadline misses", md)
         self.assertIn("rtdemo [5000/2]", md)
+        self.assertIn("Why each deadline was missed", md)
+        self.assertIn("Causes: inversion 1.", md)
 
 
 class ExportAndCliTests(unittest.TestCase):

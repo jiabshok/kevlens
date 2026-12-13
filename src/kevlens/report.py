@@ -215,6 +215,109 @@ def find_inversions(model: Model, threshold_ns: float = 50_000) -> List[Inversio
     return out
 
 
+@dataclass
+class MissCause:
+    cycle: int
+    start: float
+    response: float
+    states: Dict[str, float]  # time the periodic thread spent in each state
+    kind: str  # inversion | blocked | preempted | overrun | unknown
+    text: str
+
+
+def _thread_runtime(model: Model, key: ThreadKey, t0: float, t1: float
+                    ) -> Tuple[float, Optional[int]]:
+    """CPU time of `key` in [t0, t1] and the highest priority it ran at."""
+    total, top = 0.0, None
+    for segs in model.cpu_running.values():
+        for s in segs:
+            if s.end <= t0 or s.start >= t1 or (s.args["pid"], s.args["tid"]) != key:
+                continue
+            total += _overlap(t0, t1, s.start, s.end)
+            p = s.args.get("priority")
+            if p is not None and (top is None or p > top):
+                top = p
+    return total, top
+
+
+def explain_misses(model: Model, c: CycleAnalysis, inversions: Sequence[Inversion]
+                   ) -> List[MissCause]:
+    """Say, for each deadline miss, where the periodic thread's time went.
+
+    The response window [start, start + response] is split by the thread's
+    own states. The dominant non-RUNNING state decides the explanation:
+    an overlapping priority-inversion window wins; a blocked state names the
+    thread that woke it (the lock holder / poster) and how long, and at what
+    priority, that thread ran; READY names the threads that held the CPU.
+    """
+    th = model.thread(c.thread)
+    mine = [i for i in inversions if i.victim == c.thread]
+    out: List[MissCause] = []
+    for idx, t0, resp in c.misses:
+        t1 = t0 + resp
+        acc: Dict[str, float] = defaultdict(float)
+        blocks: List[Tuple[int, Segment]] = []
+        for j, s in enumerate(th.states):
+            ov = _overlap(t0, t1, s.start, s.end)
+            if ov > 0:
+                acc[s.name] += ov
+                if s.name not in ("RUNNING", "READY"):
+                    blocks.append((j, s))
+        waiting = {k: v for k, v in acc.items() if k != "RUNNING"}
+        hit = [i for i in mine if _overlap(t0, t1, i.start, i.start + i.dur) > 0]
+        if hit:
+            inv = max(hit, key=lambda i: i.lower_prio_time)
+            m, mt = max(inv.culprits.items(), key=lambda x: x[1])
+            rel = (f", released by {model.label(inv.releaser)} (prio {inv.releaser_prio})"
+                   if inv.releaser is not None else "")
+            out.append(MissCause(idx, t0, resp, dict(acc), "inversion",
+                                 f"priority inversion: waited {us(inv.dur)} µs in {inv.state}"
+                                 f"{rel}; lower-priority {model.label(m)} "
+                                 f"(prio {model.thread(m).priority}) ran {us(mt)} µs instead"))
+            continue
+        if not waiting or acc.get("RUNNING", 0) >= sum(waiting.values()):
+            out.append(MissCause(idx, t0, resp, dict(acc), "overrun",
+                                 f"own execution: the thread itself ran "
+                                 f"{us(acc.get('RUNNING', 0))} µs of the {us(resp)} µs"))
+            continue
+        state = max(waiting.items(), key=lambda x: x[1])[0]
+        if state == "READY":
+            cpu_users: Dict[ThreadKey, float] = defaultdict(float)
+            for s in th.states:
+                if s.name != "READY" or _overlap(t0, t1, s.start, s.end) <= 0:
+                    continue
+                a, b = max(s.start, t0), min(s.end, t1)
+                for segs in model.cpu_running.values():
+                    for r in segs:
+                        k = (r.args["pid"], r.args["tid"])
+                        if k != c.thread and r.args.get("priority"):
+                            cpu_users[k] += _overlap(a, b, r.start, r.end)
+            top3 = sorted(cpu_users.items(), key=lambda x: -x[1])[:3]
+            who = ", ".join(f"{model.label(k)} (prio {model.thread(k).priority}) "
+                            f"{us(t)} µs" for k, t in top3) or "unknown"
+            out.append(MissCause(idx, t0, resp, dict(acc), "preempted",
+                                 f"waiting for a CPU {us(acc['READY'])} µs while {who} ran"))
+            continue
+        j, blk = max(blocks, key=lambda x: _overlap(t0, t1, x[1].start, x[1].end))
+        nxt = th.states[j + 1] if j + 1 < len(th.states) else None
+        seg = (_running_at(model, nxt.cpu, blk.end)
+               if nxt is not None and nxt.cpu >= 0 else None)
+        if seg is None:
+            out.append(MissCause(idx, t0, resp, dict(acc), "blocked",
+                                 f"blocked {us(acc[state])} µs in {state}"))
+            continue
+        rkey = (seg.args["pid"], seg.args["tid"])
+        rt, rp = _thread_runtime(model, rkey, max(blk.start, t0), min(blk.end, t1))
+        base = model.thread(rkey).priority
+        boost = (f", boosted from {base} to {rp} by priority inheritance"
+                 if rp is not None and base is not None and rp > base else "")
+        out.append(MissCause(idx, t0, resp, dict(acc), "blocked",
+                             f"blocked {us(acc[state])} µs in {state} until "
+                             f"{model.label(rkey)} released it; that thread ran {us(rt)} µs "
+                             f"at prio {rp}{boost} (no lower-priority thread got in)"))
+    return out
+
+
 def sched_latency(model: Model) -> List[Tuple[ThreadKey, Optional[int], Stats]]:
     rows = []
     for key, th in model.threads.items():
@@ -334,10 +437,21 @@ def render_markdown(model: Model, *, cycle_start_id: int = 100, cycle_end_id: in
                "Response-time histogram:", "", "```",
                histogram(c.responses, mark=c.deadline), "```", ""]
         if c.misses:
-            md += ["Worst misses:", "",
-                   _table(["Cycle", "At (ms)", "Response µs"],
-                          [[str(i), f"{t / 1e6:,.3f}", us(r)] for i, t, r in
-                           sorted(c.misses, key=lambda x: -x[2])[:10]]), ""]
+            causes = sorted(explain_misses(model, c, inversions), key=lambda x: -x.response)
+            kinds: Dict[str, int] = defaultdict(int)
+            for m in causes:
+                kinds[m.kind] += 1
+            md += ["#### Why each deadline was missed", "",
+                   "Causes: " + ", ".join(f"{k} {n}" for k, n in
+                                          sorted(kinds.items(), key=lambda x: -x[1])) + ".", "",
+                   _table(["Cycle", "At (ms)", "Response µs", "Running µs", "Waiting µs",
+                           "Cause"],
+                          [[str(m.cycle), f"{m.start / 1e6:,.3f}", us(m.response),
+                            us(m.states.get("RUNNING", 0)),
+                            ", ".join(f"{k} {us(v)}" for k, v in
+                                      sorted(m.states.items(), key=lambda x: -x[1])
+                                      if k != "RUNNING") or "–",
+                            m.text] for m in causes[:top]]), ""]
 
     # ---- inversions ---------------------------------------------------------
     md += ["## Priority inversion", "",
