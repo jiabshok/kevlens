@@ -12,8 +12,12 @@
  *                            the control thread.
  *
  * Every N cycles the classic priority-inversion scenario is staged:
- * the logger takes the shared lock just before a control release, control
- * preempts it, wakes the hog, and then blocks on the lock.
+ * the logger takes the shared lock during the cycle before, and holds it
+ * until hold_us after control has started the next cycle (control publishes
+ * that start time). Control preempts it at that release, wakes the hog, and
+ * then blocks on the lock. The handshake makes the conflict happen every
+ * time: timer expiries are quantised to the clock tick, so any schedule
+ * computed from absolute times drifts by up to a tick against the releases.
  *   -l sem  : the lock is a POSIX semaphore (no owner, no priority
  *             inheritance) -> the hog starves the logger, control misses
  *             its deadline.                                    [default]
@@ -61,7 +65,7 @@ static unsigned duration_s = 3;        /* -d */
 static unsigned stage_every = 50;      /* -n (0 = never) */
 static unsigned work_us = 80;          /* -w */
 static unsigned hog_us = 3000;         /* -H */
-static unsigned hold_us = 300;         /* -L: logger critical section */
+static unsigned hold_us = 300;         /* -L: logger keeps the lock this long past the release */
 static unsigned cpu = 0;               /* -c */
 static int use_pi = 0;                 /* -l pi|sem */
 static int control_trace = 1;          /* -T disables TraceEvent start/stop */
@@ -71,7 +75,8 @@ static pthread_mutex_t pi_mutex;
 static sem_t no_pi_sem;
 static sem_t arm_logger, wake_hog;
 static int sensor_chid = -1;
-static uint64_t logger_lock_at_ns;     /* CLOCK_MONOTONIC, written by control */
+static volatile uint64_t stage_start_ns; /* CLOCK_MONOTONIC start of the staged
+                                           cycle, published by control; 0 = not yet */
 
 #define CHECK(expr) do { if ((expr) == -1) { \
     fprintf(stderr, "rtdemo: %s failed: %s (line %d)\n", #expr, strerror(errno), __LINE__); \
@@ -167,13 +172,15 @@ static void *logger_main(void *arg)
     for (;;) {
         while (sem_wait(&arm_logger) == -1 && errno == EINTR) {
         }
-        struct timespec at = {
-            .tv_sec = (time_t)(logger_lock_at_ns / 1000000000u),
-            .tv_nsec = (long)(logger_lock_at_ns % 1000000000u),
-        };
-        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &at, NULL);
+        /* runs as soon as control and sensor are idle, i.e. right after the
+           arming cycle; "flushes the log" while holding the lock until
+           hold_us after control has started the staged cycle */
         shared_lock();
-        spin_us(hold_us);                   /* "flush the log" while holding the lock */
+        for (;;) {
+            uint64_t s = stage_start_ns;
+            if (s != 0 && now_ns() >= s + (uint64_t)hold_us * 1000u)
+                break;
+        }
         shared_unlock();
     }
     return NULL;                            /* not reached */
@@ -213,7 +220,6 @@ static void *control_main(void *arg)
         its.it_value.tv_sec = its.it_interval.tv_sec = (time_t)(period_ns / 1000000000u);
         its.it_value.tv_nsec = its.it_interval.tv_nsec = (long)(period_ns % 1000000000u);
     }
-    const uint64_t t0 = now_ns();
     CHECK(timer_settime(timer, 0, &its, NULL));
 
     for (unsigned n = 0; n < total; n++) {
@@ -225,6 +231,8 @@ static void *control_main(void *arg)
         }
         const uint64_t start = ClockCycles();
         TraceEvent(_NTO_TRACE_INSERTSUSEREVENT, EV_CYCLE_START, (int)n, 0);
+        if (stage_every && n > 0 && n % stage_every == 0)
+            stage_start_ns = now_ns();      /* tell the logger the cycle began */
 
         struct sensor_req req = { n };
         struct sensor_rep rep;
@@ -237,9 +245,10 @@ static void *control_main(void *arg)
             spin_us(20);
             shared_unlock();
         }
-        if (stage_every && (n + 1) % stage_every == 0) {
-            /* arm the logger to take the lock 50 us before the next release */
-            logger_lock_at_ns = t0 + (uint64_t)(n + 2) * period_ns - 50000u;
+        if (stage_every && (n + 1) % stage_every == 0 && n + 1 < total) {
+            /* arm the logger: it takes the lock now and keeps it until
+               hold_us into the next cycle */
+            stage_start_ns = 0;
             TraceEvent(_NTO_TRACE_INSERTSUSEREVENT, EV_STAGE, (int)(n + 1), 0);
             CHECK(sem_post(&arm_logger));
         }
@@ -258,7 +267,7 @@ static void *control_main(void *arg)
     return NULL;
 }
 
-static pthread_t spawn(void *(*fn)(void *), void *arg, int prio)
+static pthread_t spawn(void *(*fn)(void *), void *arg, int prio, const char *name)
 {
     pthread_attr_t attr;
     struct sched_param sp = { .sched_priority = prio };
@@ -269,6 +278,9 @@ static pthread_t spawn(void *(*fn)(void *), void *arg, int prio)
     CHECK0(pthread_attr_setschedparam(&attr, &sp));
     CHECK0(pthread_create(&t, &attr, fn, arg));
     pthread_attr_destroy(&attr);
+    /* the instrumented kernel logs thread names (PROCTHREAD_NAME), so the
+       timeline shows "control" instead of "tid 5"; failure is harmless */
+    (void)pthread_setname_np(t, name);
     return t;
 }
 
@@ -331,10 +343,10 @@ int main(int argc, char **argv)
     }
 
     struct result res = { 0 };
-    spawn(sensor_main, NULL, PRIO_SENSOR);
-    spawn(hog_main, NULL, PRIO_HOG);
-    spawn(logger_main, NULL, PRIO_LOGGER);
-    pthread_t ctl = spawn(control_main, &res, PRIO_CONTROL);
+    spawn(sensor_main, NULL, PRIO_SENSOR, "sensor");
+    spawn(hog_main, NULL, PRIO_HOG, "hog");
+    spawn(logger_main, NULL, PRIO_LOGGER, "logger");
+    pthread_t ctl = spawn(control_main, &res, PRIO_CONTROL, "control");
 
     /* drop below the workload so it is not disturbed */
     sp.sched_priority = 5;
