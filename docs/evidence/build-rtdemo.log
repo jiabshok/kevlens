@@ -1,0 +1,28 @@
+# rtdemo build on Bohrium node (host: Linux 5.10.134-18.0.13.lifsea8.x86_64 x86_64, Ubuntu 24.04.2 LTS)
+# date: 2026-12-12T23:56:20+08:00
+# QNX SDP: com.qnx.qnx800_1;/root/qnx800;qnx800
+# sha256 rtdemo.c: d753b43b3968405f227b14cca5330c2043a26da57a757e8cd6a1526f38444061
+$ qcc -V
+cc: targets available in /root/qnx800/host/linux/x86_64/etc/qcc:
+	12.2.0,gcc_ntox86_64	(default)
+	12.2.0,gcc_ntox86_64_gpp
+	12.2.0,gcc_ntoaarch64le_cxx
+	12.2.0,gcc_ntox86_64_cxx
+	12.2.0,gcc_ntoaarch64le
+	12.2.0,gcc_ntoaarch64le_gpp
+$ make clean && make
+qcc -Vgcc_ntox86_64 -O2 -Wall -Wextra -std=gnu11 -o rtdemo rtdemo.c
+exit=0
+$ file rtdemo
+rtdemo: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /usr/lib/ldqnx-64.so.2, BuildID[md5/uuid]=2f0234c83d03aaac19df0c109119032a, with debug_info, not stripped
+$ ntox86_64-nm -u rtdemo | grep -E QNX-specific
+                 U ChannelCreate
+                 U ConnectAttach
+                 U MsgReceive
+                 U MsgReceivePulse
+                 U MsgReply
+                 U MsgSend
+                 U ThreadCtl
+                 U TraceEvent
+                 U pthread_mutexattr_setprotocol
+                 U timer_create

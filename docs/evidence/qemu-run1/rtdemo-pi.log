@@ -1,0 +1,4 @@
+# Sat Dec 12 16:11:33 UTC 2026
+QNX qnxdemo 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+# ./rtdemo -l pi -d 3
+rtdemo: lock=pi-mutex period=1000us cycles=3000 misses=1 worst=2225us mean=161us (self-measured with ClockCycles)
