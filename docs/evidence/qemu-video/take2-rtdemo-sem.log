@@ -1,0 +1,4 @@
+# Mon Dec 14 09:30:17 UTC 2026
+QNX qnxdemo 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+# ./rtdemo -l sem -d 3
+rtdemo: lock=semaphore period=1000us cycles=3000 misses=59 worst=4693us mean=224us (self-measured with ClockCycles)

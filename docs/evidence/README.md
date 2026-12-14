@@ -29,6 +29,36 @@ ran while `control` (prio 40) was READY, and a few similar short windows for sys
 threads. On real hardware the scheduler would preempt immediately; we attribute these to
 cross-CPU wake-up latency under TCG emulation and report them as found.
 
+## qemu-video (current rtdemo, the run2 build: rtdemo.c sha256 2af4efca…) — 2026-12-14
+
+The two terminal takes recorded for the demo video. Each take is one real interactive
+session on the QNX guest (`uname -a`, `./capture.sh sem 3`, `./capture.sh pi 3`). It
+was recorded with util-linux `script --log-timing` on the host side of the ssh
+connection and rendered to video frame by frame from that recording (pyte, Pillow, ffmpeg), so text and timing
+are exactly what the terminal received. The `.kev` files were copied off the guest after
+each take and decoded with the SDP's `traceprinter`. The reports are kevlens' output for
+those traces.
+
+| File | What it is |
+|---|---|
+| `takeN-session.typescript`, `takeN-session.timing` | the raw terminal recording (replay with `scriptreplay takeN-session.timing takeN-session.typescript`) |
+| `takeN-rtdemo-{sem,pi}.log` | rtdemo's own measurements and `uname -a` |
+| `takeN-rtdemo-{sem,pi}.txt.gz` | traceprinter text of the capture |
+| `takeN-report-{sem,pi}.md` | `kevlens report` on that trace |
+
+| Take | Lock | rtdemo (self-measured) | kevlens |
+|---|---|---|---|
+| 1 | semaphore | 59 misses, worst 3751 µs | 59 misses, worst 3,746.2 µs; causes: inversion 59 |
+| 1 | PI mutex | 1 miss, worst 1131 µs | 1 miss, worst 1,119.3 µs, in cycle 50 (the first staged conflict); cause: **overrun**: control's own execution took 845.7 µs of the 1,119.3 µs; no inversion windows on control |
+| 2 | semaphore | 59 misses, worst 4693 µs | 59 misses, worst 4,678.6 µs; causes: inversion 59 |
+| 2 | PI mutex | 0 misses, worst 758 µs | 0 misses, worst 753.1 µs |
+
+Take 2 is used in the video. Take 1 is kept because its single PI miss is a genuine
+result. It is the same pattern as qemu-run1: one miss in the first staged conflict cycle,
+where the control loop's own code runs unusually long. We believe this comes from
+emulation (TCG translating that code path for the first time), but we have not verified
+it.
+
 ## qemu-run1 (earlier rtdemo) — 2026-12-12
 
 Same environment, earlier rtdemo (source sha256 in `build-rtdemo.log`, unnamed

@@ -1,0 +1,23 @@
+Script started on 2026-12-14 17:25:00+08:00 [COMMAND="qnx" TERM="xterm" TTY="/dev/pts/2" COLUMNS="118" LINES="30"]
+# cd /data/var/tmp; clear
+[2J[H# uname -a
+QNX qnxdemo 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+# ./capture.sh sem 3
+# Mon Dec 14 09:25:27 UTC 2026
+QNX qnxdemo 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+# ./rtdemo -l sem -d 3
+rtdemo: lock=semaphore period=1000us cycles=3000 misses=59 worst=3751us mean=230us (self-measured with ClockCycles)
+-rw-r--r--  1 root root 4707739 2026-12-14 09:25 /tmp/rtdemo-sem.kev
+-rw-r--r--  1 root root     224 2026-12-14 09:25 /tmp/rtdemo-sem.log
+traceprinter not on target: copy /tmp/rtdemo-sem.kev to the host and run 'traceprinter -f rtdemo-sem.kev -o rtdemo-sem.txt' there
+# ./capture.sh pi 3
+# Mon Dec 14 09:25:40 UTC 2026
+QNX qnxdemo 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+# ./rtdemo -l pi -d 3
+rtdemo: lock=pi-mutex period=1000us cycles=3000 misses=1 worst=1131us mean=168us (self-measured with ClockCycles)
+-rw-r--r--  1 root root 4199657 2026-12-14 09:25 /tmp/rtdemo-pi.kev
+-rw-r--r--  1 root root     221 2026-12-14 09:25 /tmp/rtdemo-pi.log
+traceprinter not on target: copy /tmp/rtdemo-pi.kev to the host and run 'traceprinter -f rtdemo-pi.kev -o rtdemo-pi.txt' there
+# exit
+
+Script done on 2026-12-14 17:25:31+08:00 [COMMAND_EXIT_CODE="0"]
